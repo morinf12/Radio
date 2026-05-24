@@ -114,21 +114,19 @@ void loop() {
   // Controls
   CtrlEvent ev = controls_poll();
   switch (ev) {
-    case CTRL_ROT_CW:    audio_volumeUp();
-                         display_setVolume(audio_getVolume(), MAX_VOLUME, audio_isMuted());
-                         break;
-    case CTRL_ROT_CCW:   audio_volumeDown();
-                         display_setVolume(audio_getVolume(), MAX_VOLUME, audio_isMuted());
-                         break;
-    case CTRL_ENC_PRESS:
+    case CTRL_PREV:       changeStation(-1); break;
+    case CTRL_NEXT:       changeStation(+1); break;
+    case CTRL_PLAY_PAUSE:
       if (audio_isPlaying()) { audio_setMute(!audio_isMuted());
                                display_setVolume(audio_getVolume(), MAX_VOLUME, audio_isMuted()); }
       else                    playCurrent();
       break;
-    case CTRL_ENC_LONG:  // reserved for future menu
+    case CTRL_STOP:
+      if (audio_isPlaying() || audio_currentUrl().length()) {
+        audio_stop();
+        display_setStatus("Arrete");
+      }
       break;
-    case CTRL_PREV:      changeStation(-1); break;
-    case CTRL_NEXT:      changeStation(+1); break;
     default: break;
   }
 

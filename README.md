@@ -1,35 +1,49 @@
-# ESP32-S2 Internet Radio
+# ESP32 Internet Radio
 
 Boîtier de radio Internet basé sur :
 
-- **Wemos/Lolin S2 Mini** (ESP32-S2FN4R2, 4 MB flash, 2 MB PSRAM)
+- **Wemos MiniKit ESP32** (ESP32-D0WDQ6, 4 MB flash)
 - **Écran TFT ST7789V3** 240×280 px (SPI)
 - **DAC I2S PCM5102**
-- **Encodeur rotatif KY-040** (volume + mute par appui court)
-- **2 boutons-poussoirs** (station précédente / suivante)
+- **4 boutons-poussoirs** (précédent / suivant / play-pause / stop)
 
-Interface web en français : page principale, configuration Wi-Fi, mise à jour OTA.
-Stations Montréal préchargées : **98,5 FM** et **Planète 97,7**.
+Interface web en français : page principale, configuration Wi-Fi, mise à jour
+OTA, page de debug. Stations Montréal préchargées.
 
 ## Câblage
 
-| Module          | Signal | GPIO ESP32-S2 |
-|-----------------|--------|---------------|
-| ST7789V3        | SCLK   | 12            |
-|                 | MOSI   | 11            |
-|                 | RST    | 9             |
-|                 | DC     | 7             |
-|                 | CS     | 5             |
-|                 | BL     | 3 (PWM)       |
-| PCM5102         | BCK    | 16            |
-|                 | LRC    | 17            |
-|                 | DIN    | 18            |
-|                 | SCK    | GND           |
-| KY-040          | CLK    | 33            |
-|                 | DT     | 34            |
-|                 | SW     | 35            |
-| Bouton « Préc.» |        | 37            |
-| Bouton « Suiv.» |        | 38            |
+### TFT ST7789V3 (SPI - HSPI)
+| Signal | GPIO | Notes                                                |
+|--------|------|------------------------------------------------------|
+| SCL    | 32   | SPI clock                                            |
+| SDA    | 21   | SPI MOSI                                             |
+| RES    | 17   | Reset                                                |
+| DC     | 4    | Data / Command                                       |
+| CS     | 16   | Chip Select                                          |
+| BLK    | 2    | Rétroéclairage PWM (strapping pin - LOW au boot)     |
+| VCC    | 3V3  |                                                      |
+| GND    | GND  |                                                      |
+
+### PCM5102 (I2S DAC)
+| Signal | GPIO / Pin | Notes                                          |
+|--------|------------|------------------------------------------------|
+| BCK    | 5          | Bit clock (strapping pin - HIGH au boot)       |
+| DIN    | 23         | Données                                        |
+| LCK    | 19         | LR clock                                       |
+| SCK    | GND        | Forcer à GND (utilise la PLL interne)          |
+| FMT / XMT / FLT / DEMP | GND | Format I2S 16-bit standard            |
+| VIN    | 3V3 ou 5V  | 3V3 sur la plupart des breakouts; 5V OK si LDO embarqué |
+| GND    | GND        |                                                |
+
+### Boutons (actifs LOW, pull-up interne)
+| Bouton | GPIO | Rôle                                  |
+|--------|------|---------------------------------------|
+| LEFT   | 27   | Canal précédent                       |
+| RIGHT  | 25   | Canal suivant                         |
+| ROUND  | 22   | Play / Pause                          |
+| STOP   | 26   | Stop (déconnexion du flux)            |
+
+Câblage : une borne du bouton vers le GPIO, l'autre vers GND.
 
 Les broches sont définies dans [config.h](config.h).
 
@@ -46,26 +60,37 @@ pio device monitor      # serial
 1. La radio démarre en point d'accès **`Radio`** (mot de passe `radio1234`).
 2. Connectez-vous avec un téléphone ou un PC : la page captive s'ouvre.
 3. Sélectionnez votre Wi-Fi domestique, entrez le mot de passe, validez.
-4. La radio redémarre et se connecte. Trouvez son IP sur le routeur ou via mDNS (`http://radio.local`).
+4. La radio redémarre et se connecte. Trouvez son IP sur le routeur ou via
+   mDNS (`http://radio.local`).
 5. Ouvrez l'interface web pour gérer les stations et le volume.
 
-## Contrôles physiques
+## Contrôles
 
-- **Encodeur tourné** : volume +/-
-- **Encodeur appui court** : muet / réactiver (ou démarrer la lecture si arrêtée)
-- **Encodeur appui long** : réservé (futur menu)
-- **Bouton « Préc. »** : station précédente
-- **Bouton « Suiv. »** : station suivante
+### Physiques
+- **LEFT** : canal précédent
+- **RIGHT** : canal suivant
+- **ROUND** : play / pause (mute toggle si déjà en lecture)
+- **STOP** : arrêt complet, déconnexion du flux
+
+Le volume est géré uniquement par l'interface web.
+
+### Affichage TFT
+- En-tête « Radio » + indicateur Wi-Fi
+- Carte centrale avec le numéro du canal en grand
+- Trois icônes de transport (▶ PLAY, ❚❚ PAUSE, ■ STOP) - l'icône
+  correspondant à l'état courant est mise en surbrillance
 
 ## Pages web
 
 - `/`        : lecture, volume, gestion des stations, rétroéclairage
 - `/wifi`    : scan Wi-Fi, connexion, nom d'hôte, redémarrage
 - `/update`  : mise à jour OTA via fichier `.bin`
+- `/debug`   : pavé 4 boutons virtuels (LEFT/RIGHT/ROUND/STOP) +
+               état temps réel
 
 ## Notes
 
-- Le **PSRAM 2 MB** intégré de la S2 Mini est utilisé pour le tampon
-  audio (64 KiB). Aucune modification matérielle requise.
 - Bibliothèque audio : [ESP32-audioI2S](https://github.com/schreibfaul1/ESP32-audioI2S)
   (schreibfaul1).
+- Le canvas d'affichage (134 KiB) est alloué en PSRAM si disponible,
+  sinon le rendu se fait directement sur le panneau.

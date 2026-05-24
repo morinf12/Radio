@@ -424,21 +424,16 @@ static const char DEBUG_HTML[] PROGMEM = R"HTML(
           font-size:13px; color:#9fb3d1; }
   .meta b { color:#e6edf3; }
 
-  .pad { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr 1fr 1fr;
-         grid-template-rows: auto auto auto; gap: 8px; }
+  .pad { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 8px; }
   .btn { padding: 14px 0; border-radius: 10px; border: 2px solid #2c3a5a;
          background: #1a2540; color: #e6edf3; font-size: 16px; font-weight: 700;
          cursor: pointer; text-align: center; user-select: none;
          transition: background 0.1s; }
   .btn:active, .btn.pressed { background: #1f6feb; border-color: #1f6feb; }
-  .btn-up    { grid-column: 2; grid-row: 1; }
-  .btn-down  { grid-column: 2; grid-row: 3; }
-  .btn-left  { grid-column: 1; grid-row: 2; }
-  .btn-right { grid-column: 3; grid-row: 2; }
-  .btn-a     { grid-column: 5; grid-row: 1; background: #0d3b1e; border-color: #1a6b35; }
-  .btn-b     { grid-column: 6; grid-row: 1; background: #3b0d0d; border-color: #6b1a1a; }
-  .btn-a:active { background: #1a6b35; }
-  .btn-b:active { background: #6b1a1a; }
+  .btn-round { background: #0d3b1e; border-color: #1a6b35; }
+  .btn-stop  { background: #3b0d0d; border-color: #6b1a1a; }
+  .btn-round:active { background: #1a6b35; }
+  .btn-stop:active  { background: #6b1a1a; }
   .hint { font-size:12px; color:#7280a0; margin-top:10px; line-height:1.6; }
   .hint code { background:#0e1726; padding:1px 6px; border-radius:4px; color:#e6edf3; }
   .status { font-size: 12px; color: #7280a0; text-align: center; margin-top: 8px; }
@@ -464,17 +459,15 @@ static const char DEBUG_HTML[] PROGMEM = R"HTML(
 <section class="card">
   <h2>Boutons</h2>
   <div class="pad" id="pad">
-    <div class="btn btn-up"    data-btn="up">&#9650; UP</div>
-    <div class="btn btn-left"  data-btn="left">&#9664; L</div>
-    <div class="btn btn-right" data-btn="right">R &#9654;</div>
-    <div class="btn btn-down"  data-btn="down">&#9660; DN</div>
-    <div class="btn btn-a"     data-btn="a">A</div>
-    <div class="btn btn-b"     data-btn="b">B</div>
+    <div class="btn btn-left"  data-btn="left">&#9664; PREC</div>
+    <div class="btn btn-right" data-btn="right">SUIV &#9654;</div>
+    <div class="btn btn-round" data-btn="round">&#9658;&#10074;&#10074;</div>
+    <div class="btn btn-stop"  data-btn="stop">&#9632; STOP</div>
   </div>
   <div class="hint">
-    UP/DOWN : volume &nbsp; LEFT/RIGHT : station prec./suiv.<br>
-    A : lecture / pause &nbsp; B : reserve<br>
-    Clavier : <code>&#8593;&#8595;&#8592;&#8594;</code>, <code>A</code>, <code>B</code>
+    LEFT/RIGHT : station prec./suiv.<br>
+    ROUND : lecture / pause &nbsp; STOP : arret<br>
+    Clavier : <code>&#8592;&#8594;</code>, <code>Espace</code>, <code>S</code>
   </div>
   <div class="status" id="status">Pret</div>
 </section>
@@ -528,8 +521,9 @@ pad.addEventListener('mousedown', function(e){
 });
 
 document.addEventListener('keydown', function(e){
-  const map = { ArrowUp:'up', ArrowDown:'down', ArrowLeft:'left', ArrowRight:'right',
-                a:'a', A:'a', Enter:'a', b:'b', B:'b', Escape:'b' };
+  const map = { ArrowLeft:'left', ArrowRight:'right',
+                ' ':'round', Enter:'round',
+                s:'stop', S:'stop', Escape:'stop' };
   const btn = map[e.key];
   if (btn) { e.preventDefault(); press(btn); }
 });
@@ -680,12 +674,10 @@ static void hDebugPress() {
   if (!s_server.hasArg("btn")) { s_server.send(400, "text/plain", "missing btn"); return; }
   String b = s_server.arg("btn");
   CtrlEvent ev = CTRL_NONE;
-  if      (b == "up")    ev = CTRL_ROT_CW;
-  else if (b == "down")  ev = CTRL_ROT_CCW;
-  else if (b == "left")  ev = CTRL_PREV;
+  if      (b == "left")  ev = CTRL_PREV;
   else if (b == "right") ev = CTRL_NEXT;
-  else if (b == "a")     ev = CTRL_ENC_PRESS;
-  else if (b == "b")     ev = CTRL_ENC_LONG;
+  else if (b == "round") ev = CTRL_PLAY_PAUSE;
+  else if (b == "stop")  ev = CTRL_STOP;
   if (ev != CTRL_NONE) controls_inject(ev);
   s_server.send(200, "application/json", "{\"ok\":true}");
 }

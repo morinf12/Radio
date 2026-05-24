@@ -12,12 +12,12 @@
 // HSPI is used because VSPI's default CLK (18) is now the backlight pin and
 // the chosen SCLK (5) is more conveniently driven by HSPI. The TFT_eSPI lib
 // honours whatever pins we set here regardless of the underlying SPI bus.
-#define TFT_SCLK_PIN   22   // SCL (moved off strapping pin 5 to avoid boot hang)
-#define TFT_MOSI_PIN   23   // SDA
-#define TFT_RST_PIN    33   // RES
-#define TFT_DC_PIN     19   // DC
-#define TFT_CS_PIN     26   // CS
-#define TFT_BL_PIN     18   // BLK (backlight, PWM)
+#define TFT_SCLK_PIN   32   // SCL
+#define TFT_MOSI_PIN   21   // SDA
+#define TFT_RST_PIN    17   // RES
+#define TFT_DC_PIN      4   // DC
+#define TFT_CS_PIN     16   // CS
+#define TFT_BL_PIN      2   // BLK (backlight, PWM) - strapping pin, must be LOW at boot
 
 #define TFT_WIDTH     280   // logical width  (after rotation)
 #define TFT_HEIGHT    240   // logical height (after rotation)
@@ -31,26 +31,20 @@
 //   DIN -> I2S_DOUT
 //   LCK -> I2S_LRC
 //   FMT/XMT/FLT/DEMP -> GND (default I2S, 16-bit, soft-mute off, no de-emph)
-#define I2S_BCLK_PIN   21
-#define I2S_LRC_PIN    16
-#define I2S_DOUT_PIN   17
+#define I2S_BCLK_PIN    5   // BCK (strapping pin - must be HIGH at boot, OK as I2S clock)
+#define I2S_LRC_PIN    19   // LRCK
+#define I2S_DOUT_PIN   23   // DIN
 
 // ---------------- Navigation buttons (active LOW) ----------------------------
-//   UP    -> volume up
-//   DOWN  -> volume down
-//   LEFT  -> previous station
-//   RIGHT -> next station
-//   A     -> play / pause (mute toggle)
-//   B     -> reserved (menu / long-press equivalent)
-// Pins 14, 27, 13, 4 have internal pull-ups (INPUT_PULLUP works).
-// Pins 34 and 35 are INPUT-ONLY with NO internal pull-up - wire an external
-// 10 kOhm pull-up resistor to 3V3 on each, button shorts to GND.
-#define BTN_UP_PIN     14
-#define BTN_DOWN_PIN   27
-#define BTN_LEFT_PIN   13
-#define BTN_RIGHT_PIN   4   // moved off 33 (now TFT_RES)
-#define BTN_A_PIN      34   // input-only: requires EXTERNAL 10k pull-up to 3V3
-#define BTN_B_PIN      35   // input-only: requires EXTERNAL 10k pull-up to 3V3
+//   LEFT  -> previous channel
+//   RIGHT -> next channel
+//   ROUND -> play / pause
+//   STOP  -> stop playback (disconnect from channel)
+// All pins below have internal pull-ups (INPUT_PULLUP works).
+#define BTN_LEFT_PIN   27
+#define BTN_RIGHT_PIN  25
+#define BTN_ROUND_PIN  22
+#define BTN_STOP_PIN   26
 
 // ---------------- Wi-Fi AP (captive portal) ----------------------------------
 #define WIFI_AP_SSID   "Radio"

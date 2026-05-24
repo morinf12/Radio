@@ -1,17 +1,13 @@
 #pragma once
 #include <Arduino.h>
 
-// Input event codes. Names are kept for backward compatibility with the
-// previous rotary-encoder build; the underlying source is now the same
-// 6-button layout as the "horloge" project (Up/Down/Left/Right/A/B).
+// Four-button input. Pins are active-LOW with internal pull-ups.
 enum CtrlEvent {
   CTRL_NONE = 0,
-  CTRL_ROT_CW,         // UP    -> volume up
-  CTRL_ROT_CCW,        // DOWN  -> volume down
-  CTRL_ENC_PRESS,      // A     -> play / pause (mute toggle)
-  CTRL_ENC_LONG,       // B     -> reserved (menu)
-  CTRL_PREV,           // LEFT  -> previous station
-  CTRL_NEXT,           // RIGHT -> next station
+  CTRL_PREV,           // LEFT  -> previous channel
+  CTRL_NEXT,           // RIGHT -> next channel
+  CTRL_PLAY_PAUSE,     // ROUND -> play / pause
+  CTRL_STOP,           // STOP  -> stop playback (disconnect)
 };
 
 void       controls_begin();

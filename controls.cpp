@@ -1,38 +1,28 @@
 #include "controls.h"
 #include "config.h"
 
-// Six-button input (Up/Down/Left/Right/A/B), same pinout as the "horloge"
-// project. Pins are active-LOW with internal pull-ups.
+// Four-button input (Left/Right/Round/Stop). Pins are active-LOW with
+// internal pull-ups.
 //
-// Mapping to the radio's CtrlEvent API:
-//   UP    -> CTRL_ROT_CW    (volume up)
-//   DOWN  -> CTRL_ROT_CCW   (volume down)
-//   LEFT  -> CTRL_PREV
-//   RIGHT -> CTRL_NEXT
-//   A     -> CTRL_ENC_PRESS (play / pause)
-//   B     -> CTRL_ENC_LONG  (reserved for future menu)
+// Mapping:
+//   LEFT  -> CTRL_PREV         (previous channel)
+//   RIGHT -> CTRL_NEXT         (next channel)
+//   ROUND -> CTRL_PLAY_PAUSE   (play / pause)
+//   STOP  -> CTRL_STOP         (stop / disconnect)
 //
-// Press behavior matches horloge/buttons.cpp: one event on initial press,
-// then auto-repeat after 1 s, fired every 150 ms while held.
+// Each press fires exactly one event - no auto-repeat (volume is web-UI only).
 
 static const uint8_t   s_pins[]   = {
-  BTN_UP_PIN, BTN_DOWN_PIN, BTN_LEFT_PIN,
-  BTN_RIGHT_PIN, BTN_A_PIN, BTN_B_PIN
+  BTN_LEFT_PIN, BTN_RIGHT_PIN, BTN_ROUND_PIN, BTN_STOP_PIN
 };
 static const CtrlEvent s_events[] = {
-  CTRL_ROT_CW, CTRL_ROT_CCW, CTRL_PREV,
-  CTRL_NEXT,   CTRL_ENC_PRESS, CTRL_ENC_LONG
+  CTRL_PREV, CTRL_NEXT, CTRL_PLAY_PAUSE, CTRL_STOP
 };
 static const uint8_t NUM_BTNS = sizeof(s_pins) / sizeof(s_pins[0]);
 
-static const uint32_t DEBOUNCE_MS     = 50;
-static const uint32_t REPEAT_DELAY_MS = 1000;  // 1 s before repeat starts
-static const uint32_t REPEAT_RATE_MS  = 150;   // repeat interval once started
+static const uint32_t DEBOUNCE_MS = 50;
 
-static int8_t   s_heldIdx    = -1;
-static uint32_t s_pressTime  = 0;
-static bool     s_repeating  = false;
-static uint32_t s_lastRepeat = 0;
+static int8_t s_heldIdx = -1;
 
 // Simulated events injected from the web debug page. Tiny FIFO so several
 // rapid clicks are not dropped between poll() calls.
@@ -63,36 +53,14 @@ void controls_begin() {
 }
 
 CtrlEvent controls_poll() {
-  uint32_t now = millis();
-
   // Web-injected events take priority so the debug page feels responsive.
   CtrlEvent inj = injectPop();
   if (inj != CTRL_NONE) return inj;
 
-  // Held button: handle auto-repeat or release. Auto-repeat is only enabled
-  // for UP / DOWN (volume); LEFT / RIGHT (prev/next station), A and B fire
-  // exactly once per press to avoid skipping past several stations.
+  // Held button: wait for release. No auto-repeat - each press fires once.
   if (s_heldIdx >= 0) {
-    if (digitalRead(s_pins[s_heldIdx]) == LOW) {
-      CtrlEvent ev = s_events[s_heldIdx];
-      bool canRepeat = (ev == CTRL_ROT_CW) || (ev == CTRL_ROT_CCW);
-      if (canRepeat) {
-        if (!s_repeating) {
-          if (now - s_pressTime >= REPEAT_DELAY_MS) {
-            s_repeating  = true;
-            s_lastRepeat = now;
-            return ev;
-          }
-        } else if (now - s_lastRepeat >= REPEAT_RATE_MS) {
-          s_lastRepeat = now;
-          return ev;
-        }
-      }
-      return CTRL_NONE;
-    }
-    // Released
-    s_heldIdx   = -1;
-    s_repeating = false;
+    if (digitalRead(s_pins[s_heldIdx]) == LOW) return CTRL_NONE;
+    s_heldIdx = -1;
   }
 
   // Scan for a new press.
@@ -100,9 +68,7 @@ CtrlEvent controls_poll() {
     if (digitalRead(s_pins[i]) == LOW) {
       delay(DEBOUNCE_MS);
       if (digitalRead(s_pins[i]) == LOW) {
-        s_heldIdx    = i;
-        s_pressTime  = now;
-        s_repeating  = false;
+        s_heldIdx = i;
         return s_events[i];
       }
     }

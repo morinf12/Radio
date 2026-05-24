@@ -3,6 +3,7 @@
 #include "audio_player.h"
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7789.h>
+#include <Fonts/FreeSansBold24pt7b.h>
 #include <SPI.h>
 #include <esp_heap_caps.h>
 
@@ -66,8 +67,8 @@ static int     s_titleScroll = 0;
 static uint32_t s_lastScroll = 0;
 static bool    s_titleOverflows = false;  // true when title is wider than screen (needs scrolling)
 
-#define TITLE_AREA_Y       136
-#define TITLE_AREA_H        28
+#define TITLE_AREA_Y       170
+#define TITLE_AREA_H        24
 #define TITLE_FONT_W        12     // textSize 2 -> 6*2 px wide
 
 // Use the full panel area (corners are not visibly clipped on this unit).
@@ -248,7 +249,7 @@ static void drawStationCard() {
   int x = SAFE_X;
   int y = SAFE_Y + 36;
   int w = SAFE_W;
-  const int h = 76;
+  const int h = 128;
   g.fillRoundRect(x, y, w, h, 8, COL_CARD);
   g.drawRoundRect(x, y, w, h, 8, 0x2186);
 
@@ -259,70 +260,95 @@ static void drawStationCard() {
   snprintf(buf, sizeof(buf), "STATION  %d / %d", s_idx + 1, s_total);
   g.print(buf);
 
-  // Station name (large, centered)
+  // Station name - rendered with a real vector-style GFX font for elegance.
+  // FreeSansBold24pt7b is ~33 px cap-height at scale 1; we auto-scale
+  // (2 -> ~66 px, 3 -> ~99 px) to fill the card while staying inside it.
+  // Expected format: numeric channel "XX.X" to "XXX.X" (4-5 chars).
   g.setTextColor(COL_FG);
-  g.setTextSize(2);
+  g.setFont(&FreeSansBold24pt7b);
   int16_t bx, by; uint16_t bw, bh;
-  g.getTextBounds(s_station, 0, 0, &bx, &by, &bw, &bh);
-  int16_t cx = x + (w - (int16_t)bw) / 2;
-  if (cx < x + 8) cx = x + 8;
-  g.setCursor(cx, y + 22);
-  g.print(s_station);
-
-  // Status line
-  g.setTextColor(s_status.startsWith("Erreur") ? COL_ERR : COL_OK);
-  g.setTextSize(1);
-  g.getTextBounds(s_status, 0, 0, &bx, &by, &bw, &bh);
-  cx = x + (w - (int16_t)bw) / 2; if (cx < x + 8) cx = x + 8;
-  g.setCursor(cx, y + h - 12);
-  g.print(s_status);
-}
-
-static void drawTitleArea() {
-  g.fillRect(SAFE_X, TITLE_AREA_Y, SAFE_W, TITLE_AREA_H, COL_BG);
-  g.setTextSize(2);
-  g.setTextColor(COL_MUTED);
-
-  String t = s_title.length() ? s_title : String("(en attente du titre)");
-
-  int16_t bx, by; uint16_t bw, bh;
-  g.getTextBounds(t, 0, 0, &bx, &by, &bw, &bh);
-  int x;
-  if ((int)bw <= SAFE_W) {
-    s_titleOverflows = false;
-    x = SAFE_X + (SAFE_W - (int16_t)bw) / 2;
-    g.setCursor(x, TITLE_AREA_Y + 8);
-    g.print(t);
-  } else {
-    s_titleOverflows = true;
-    int total = (int)bw + 30;
-    int off = s_titleScroll % total;
-    g.setCursor(SAFE_X - off, TITLE_AREA_Y + 8);
-    g.print(t);
-    g.setCursor(SAFE_X - off + total, TITLE_AREA_Y + 8);
-    g.print(t);
+  const uint8_t maxStationSize = 3;
+  const uint8_t minStationSize = 1;
+  uint8_t sz = maxStationSize;
+  const int availW = w - 16;
+  const int availH = h - 24;            // header row above, no status row below
+  while (sz > minStationSize) {
+    g.setTextSize(sz);
+    g.getTextBounds(s_station, 0, 0, &bx, &by, &bw, &bh);
+    if ((int)bw <= availW && (int)bh <= availH) break;
+    sz--;
   }
+  g.setTextSize(sz);
+  g.getTextBounds(s_station, 0, 0, &bx, &by, &bw, &bh);
+  int16_t boxLeft = x + (w - (int16_t)bw) / 2;
+  int16_t boxTop  = y + 18 + (availH - (int16_t)bh) / 2;
+  g.setCursor(boxLeft - bx, boxTop - by);
+  g.print(s_station);
+  g.setFont();        // restore default 5x7 font for the rest of the UI
+  g.setTextSize(1);
 }
 
-static void drawVolume() {
-  int y = 172;
-  g.fillRect(SAFE_X, y, SAFE_W, (SAFE_Y + SAFE_H) - y, COL_BG);
-  g.setTextColor(COL_MUTED);
-  g.setTextSize(1);
-  g.setCursor(SAFE_X, y);
-  g.print(s_muted ? "VOLUME (MUET)" : "VOLUME");
+// ---------------- Transport icons (PLAY / PAUSE / STOP) ----------------------
+// Three centered glyphs below the station card. The icon matching the current
+// playback state is highlighted; the others are drawn in a dim "inactive"
+// color so the user immediately sees the mode.
+enum TransportState { TS_STOP = 0, TS_PAUSE, TS_PLAY };
 
-  int barX = SAFE_X, barY = y + 12, barW = SAFE_W, barH = 14;
-  g.drawRoundRect(barX, barY, barW, barH, 4, COL_MUTED);
-  int fw = (int)((long)(barW - 4) * s_vol / s_volMax);
-  uint16_t fill = s_muted ? COL_ERR : COL_OK;
-  g.fillRoundRect(barX + 2, barY + 2, fw, barH - 4, 3, fill);
+static TransportState currentTransport() {
+  if (!audio_isPlaying()) {
+    // Not actively decoding: STOP unless we are mid-connect with a URL set.
+    if (audio_currentUrl().length() == 0) return TS_STOP;
+    return TS_STOP;
+  }
+  return audio_isMuted() ? TS_PAUSE : TS_PLAY;
+}
 
-  char buf[8];
-  snprintf(buf, sizeof(buf), "%u/%u", s_vol, s_volMax);
-  g.setTextColor(COL_FG);
-  g.setCursor(barX, barY + barH + 3);
-  g.print(buf);
+static void drawTransportIcons() {
+  const int iconY = 178;
+  const int iconH = 44;
+  const int iconW = 44;
+  const int slotW = SAFE_W / 3;
+  TransportState st = currentTransport();
+
+  const uint16_t COL_ICON_OFF = 0x3186;   // dim slate
+  const uint16_t COL_ICON_ON  = COL_ACCENT;
+
+  for (int i = 0; i < 3; i++) {
+    bool active = ((int)st == i);
+    uint16_t col = active ? COL_ICON_ON : COL_ICON_OFF;
+    int cx = SAFE_X + slotW * i + slotW / 2;
+    int x0 = cx - iconW / 2;
+    int y0 = iconY;
+
+    // Subtle highlight ring behind the active icon.
+    if (active) {
+      g.fillRoundRect(x0 - 6, y0 - 6, iconW + 12, iconH + 12, 8, COL_CARD);
+    }
+
+    if (i == TS_STOP) {
+      // Filled square (rounded slightly for a softer look).
+      g.fillRoundRect(x0 + 4, y0 + 4, iconW - 8, iconH - 8, 4, col);
+    } else if (i == TS_PAUSE) {
+      // Two vertical bars.
+      int barW = 10;
+      int barH = iconH - 8;
+      int gap  = 8;
+      int totalW = barW * 2 + gap;
+      int bx0 = cx - totalW / 2;
+      g.fillRoundRect(bx0,                 y0 + 4, barW, barH, 2, col);
+      g.fillRoundRect(bx0 + barW + gap,    y0 + 4, barW, barH, 2, col);
+    } else {
+      // Right-pointing triangle (play).
+      int tx = x0 + 8;
+      int ty = y0 + 4;
+      int th = iconH - 8;
+      int tw = iconW - 14;
+      g.fillTriangle(tx,        ty,
+                     tx,        ty + th,
+                     tx + tw,   ty + th / 2,
+                     col);
+    }
+  }
 }
 
 void display_loop() {
@@ -336,22 +362,17 @@ void display_loop() {
   // we let them through and just keep going.
   if (s_canvas && s_canvas->getBuffer() && audio_isPlaying()) return;
 
-  uint32_t now = millis();
-  bool needFlush = false;
-  if (s_titleOverflows && s_title.length() && now - s_lastScroll >= 100) {
-    s_lastScroll = now;
-    s_titleScroll += 4;
-    drawTitleArea();
-    needFlush = true;
-  }
+  // Detect transport-state changes so the icons repaint automatically.
+  static int s_lastTransport = -1;
+  int st = (int)currentTransport();
+  if (st != s_lastTransport) { s_lastTransport = st; s_dirty = true; }
+
   if (s_dirty) {
     s_dirty = false;
     g.fillScreen(COL_BG);
     drawHeader();
     drawStationCard();
-    drawTitleArea();
-    drawVolume();
-    needFlush = true;
+    drawTransportIcons();
+    flush();
   }
-  if (needFlush) flush();
 }
