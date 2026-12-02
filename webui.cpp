@@ -12,6 +12,7 @@
 #include <DNSServer.h>
 #include <Preferences.h>
 #include <Update.h>
+#include <esp_heap_caps.h>
 #include <ArduinoJson.h>
 
 #ifndef FW_VERSION
@@ -898,7 +899,7 @@ static void hMode() {
   }
   s_server.send(200, "application/json", "{\"ok\":true}");
   delay(500);
-  audio_stop();
+  audio_shutdown();
   mode_switchTo(m == "bt" ? MODE_BLUETOOTH : MODE_RADIO);   // reboots
 }
 
@@ -933,20 +934,29 @@ static void hCaptive() {
 
 // ----- OTA (Update.h) -------------------------------------------------------
 static void hOtaResult() {
-  bool ok = !Update.hasError();
+  // isFinished(): Update.begin() can fail (e.g. out of RAM) without setting
+  // an error code, which used to be reported as "200 OK".
+  bool ok = Update.isFinished() && !Update.hasError();
+  String msg = ok ? String("OK")
+             : Update.hasError() ? String(Update.errorString())
+             : String("Echec: la mise a jour n'a pas pu demarrer (memoire)");
   s_server.sendHeader("Connection", "close");
-  s_server.send(ok ? 200 : 500, "text/plain", ok ? "OK" : Update.errorString());
-  if (ok) { delay(500); ESP.restart(); }
+  s_server.send(ok ? 200 : 500, "text/plain", msg);
+  // Restart either way: on failure this also brings the radio stream back
+  // (audio was shut down to make room for the update).
+  delay(500); ESP.restart();
 }
 static void hOtaUpload() {
   HTTPUpload& up = s_server.upload();
   if (up.status == UPLOAD_FILE_START) {
-    // Stop the stream first: the ~2 MB upload then gets the CPU, Wi-Fi and
-    // RAM to itself instead of competing with the audio task.
-    audio_stop();
+    // Shut the audio engine down completely: its 64 KB ring buffer and
+    // decoder are what leave the updater without RAM for its 4 KB buffer.
+    audio_shutdown();
     display_setStatus("Mise a jour...");
-    Serial.printf("[OTA] start: %s, free heap %u\n",
-                  up.filename.c_str(), (unsigned)ESP.getFreeHeap());
+    Serial.printf("[OTA] start: %s, free 8-bit heap %u, largest block %u\n",
+                  up.filename.c_str(),
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     if (!Update.begin(UPDATE_SIZE_UNKNOWN)) Update.printError(Serial);
   } else if (up.status == UPLOAD_FILE_WRITE) {
     if (Update.isRunning() &&

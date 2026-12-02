@@ -18,11 +18,15 @@ static const i2s_port_t I2S_PORT = I2S_NUM_0;
 // While true, decoded audio is dropped (DMA plays silence). Used to hide the
 // first moments of the next track while we ask the phone to pause.
 static volatile bool s_outMuted = false;
+// Last time the phone sent audio data (muted or not). Used to double-check
+// the AVRCP play status, which some phones don't update reliably.
+static volatile uint32_t s_lastDataMs = 0;
 
 class I2SPrint : public Print {
 public:
   size_t write(uint8_t b) override { return write(&b, 1); }
   size_t write(const uint8_t* buf, size_t len) override {
+    s_lastDataMs = millis();
     if (s_outMuted) return len;
     size_t written = 0;
     i2s_write(I2S_PORT, buf, len, &written, portMAX_DELAY);
@@ -80,6 +84,7 @@ static volatile bool     s_trackEnded   = false;  // ... and it was a natural en
 static volatile uint32_t s_ourSkipAt    = 0;      // last next/prev sent by us
 static uint32_t          s_holdUntil    = 0;      // keep the phone paused until
 static uint32_t          s_lastPauseCmd = 0;
+static uint32_t          s_lastPlayCmd  = 0;
 
 struct Lock {
   Lock()  { if (s_mux) xSemaphoreTake(s_mux, portMAX_DELAY); }
@@ -177,6 +182,12 @@ void bt_begin(const char* deviceName) {
                 s_name.c_str(), (unsigned)ESP.getFreeHeap());
 }
 
+// Send pause/play and assume it worked until the phone says otherwise: the
+// phone doesn't always notify a play-status change it made at our request,
+// which left the status stuck on "playing" after a skip while paused.
+static void cmdPause() { s_sink.pause(); s_avrcStatus = ESP_AVRC_PLAYBACK_PAUSED; }
+static void cmdPlay()  { s_sink.play();  s_avrcStatus = ESP_AVRC_PLAYBACK_PLAYING; s_lastPlayCmd = millis(); }
+
 static void holdPaused(uint32_t ms) {
   s_outMuted  = true;
   s_holdUntil = millis() + ms;
@@ -192,7 +203,7 @@ void bt_loop() {
     if (s_oneTrack && s_trackEnded && s_sink.is_connected()) {
       Serial.println(F("[BT] end of track -> pause (one-track mode)"));
       holdPaused(4000);
-      s_sink.pause();
+      cmdPause();
       s_lastPauseCmd = now;
     }
   }
@@ -204,7 +215,7 @@ void bt_loop() {
       s_holdUntil = 0;
       s_outMuted  = false;
     } else if (bt_isPlaying() && now - s_lastPauseCmd > 400) {
-      s_sink.pause();
+      cmdPause();
       s_lastPauseCmd = now;
     }
   }
@@ -228,10 +239,13 @@ bool bt_isConnected() { return s_sink.is_connected(); }
 bool bt_isPlaying() {
   if (!s_sink.is_connected()) return false;
   int st = s_avrcStatus;
-  if (st == ESP_AVRC_PLAYBACK_PLAYING) return true;
   if (st == ESP_AVRC_PLAYBACK_PAUSED || st == ESP_AVRC_PLAYBACK_STOPPED) return false;
-  // Phone doesn't report AVRCP play status: fall back to the A2DP stream state.
-  return s_sink.get_audio_state() == ESP_A2D_AUDIO_STATE_STARTED;
+  bool dataFlowing = millis() - s_lastDataMs < 1500;
+  // "Playing" per AVRCP but no audio for 1.5 s: the phone is actually paused
+  // (missed notification). Unknown status: trust the audio stream.
+  if (st == ESP_AVRC_PLAYBACK_PLAYING)
+    return dataFlowing || millis() - s_lastPlayCmd < 3000;   // grace while starting
+  return s_sink.get_audio_state() == ESP_A2D_AUDIO_STATE_STARTED && dataFlowing;
 }
 
 String bt_peerName() {
@@ -254,11 +268,11 @@ bool bt_takeMetadata(String& title, String& artist) {
 void bt_playPause() {
   if (!s_sink.is_connected()) return;
   if (bt_isPlaying()) {
-    s_sink.pause();
+    cmdPause();
   } else {
     s_holdUntil = 0;          // the user wants to play: stop holding
     s_outMuted  = false;
-    s_sink.play();
+    cmdPlay();
   }
 }
 

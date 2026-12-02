@@ -7,8 +7,11 @@
 #include <freertos/task.h>
 #include <freertos/semphr.h>
 
-// Single global Audio instance from ESP32-audioI2S (schreibfaul1).
-static Audio   s_audio;
+// ESP32-audioI2S (schreibfaul1) instance. Created in audio_begin() (radio
+// mode only), NOT as a global: its constructor mallocs ~10 KB of buffers and
+// installs the I2S driver, which Bluetooth mode doesn't want. Destroyed by
+// audio_shutdown() before an OTA update to give the updater RAM.
+static Audio*  s_audio    = nullptr;
 static uint8_t s_volume   = DEFAULT_VOLUME;
 static uint8_t s_savedVol = DEFAULT_VOLUME;
 static bool    s_muted    = false;
@@ -31,7 +34,7 @@ static void audioTaskFn(void*) {
   for (;;) {
     {
       AudioLock lk;
-      s_audio.loop();
+      if (s_audio) s_audio->loop();
     }
     // Yield briefly so lower-priority tasks (main loop, WiFi) can run.
     vTaskDelay(1);
@@ -47,18 +50,32 @@ void audio_begin() {
   if (s_volume > MAX_VOLUME) s_volume = MAX_VOLUME;
   s_savedVol = s_volume;
 
-  s_audio.setPinout(I2S_BCLK_PIN, I2S_LRC_PIN, I2S_DOUT_PIN);
-  s_audio.setVolume(s_volume);
+  s_audio = new Audio();
+  s_audio->setPinout(I2S_BCLK_PIN, I2S_LRC_PIN, I2S_DOUT_PIN);
+  s_audio->setVolume(s_volume);
   // 64 KB ring buffer in INTERNAL RAM (this board has no PSRAM). ~4 s at
   // 128 kbps - enough to absorb Wi-Fi jitter while leaving plenty of RAM
   // for decoders, WiFi/lwIP and the rest of the app.
-  s_audio.setBufsize(64 * 1024, 0);
+  s_audio->setBufsize(64 * 1024, 0);
 
   s_audioMux = xSemaphoreCreateMutex();
   // Priority 2 is higher than the Arduino loopTask (priority 1) so the
   // audio decoder preempts display/webui work whenever it has data ready.
   // 8 KB stack is enough for ESP32-audioI2S's decoder paths.
   xTaskCreate(audioTaskFn, "audio", 8192, nullptr, 2, &s_audioTask);
+}
+
+void audio_shutdown() {
+  if (!s_audio) return;
+  {
+    AudioLock lk;                 // the audio task is not inside loop() now
+    if (s_audioTask) { vTaskDelete(s_audioTask); s_audioTask = nullptr; }
+    s_audio->stopSong();
+    delete s_audio;               // frees the 64 KB ring buffer, decoder & I2S
+    s_audio = nullptr;
+  }
+  s_url = "";
+  s_title = "";
 }
 
 void audio_loop() {
@@ -69,20 +86,21 @@ bool audio_play(const String& url) {
   AudioLock lk;
   s_url   = url;
   s_title = "";
-  if (url.length() == 0) { s_audio.stopSong(); return false; }
-  return s_audio.connecttohost(url.c_str());
+  if (!s_audio) return false;
+  if (url.length() == 0) { s_audio->stopSong(); return false; }
+  return s_audio->connecttohost(url.c_str());
 }
 
 void audio_stop() {
   AudioLock lk;
-  s_audio.stopSong();
+  if (s_audio) s_audio->stopSong();
   s_url = "";
   s_title = "";
 }
 
 bool audio_isPlaying() {
   AudioLock lk;
-  return s_audio.isRunning();
+  return s_audio && s_audio->isRunning();
 }
 
 void audio_setVolume(uint8_t v) {
@@ -90,7 +108,7 @@ void audio_setVolume(uint8_t v) {
   {
     AudioLock lk;
     s_volume = v;
-    if (!s_muted) s_audio.setVolume(v);
+    if (!s_muted && s_audio) s_audio->setVolume(v);
   }
   Preferences p;
   if (p.begin("radio", false)) { p.putUChar("vol", v); p.end(); }
@@ -104,8 +122,9 @@ void audio_setMute(bool m) {
   if (m == s_muted) return;
   AudioLock lk;
   s_muted = m;
-  if (m) { s_savedVol = s_volume; s_audio.setVolume(0); }
-  else   { s_audio.setVolume(s_savedVol); }
+  if (!s_audio) return;
+  if (m) { s_savedVol = s_volume; s_audio->setVolume(0); }
+  else   { s_audio->setVolume(s_savedVol); }
 }
 
 bool          audio_isMuted()     { return s_muted; }
@@ -113,7 +132,7 @@ const String& audio_streamTitle() { return s_title; }
 const String& audio_currentUrl()  { return s_url; }
 
 // ---- ESP32-audioI2S callbacks ----------------------------------------------
-// These run on the audio task, inside s_audio.loop(). The mutex is already
+// These run on the audio task, inside s_audio->loop(). The mutex is already
 // held there so we just mutate strings directly.
 void audio_showstreamtitle(const char* info) { s_title = info ? info : ""; }
 void audio_info(const char* /*info*/)        { /* noisy: keep silent */ }

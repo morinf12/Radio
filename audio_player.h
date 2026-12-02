@@ -6,6 +6,7 @@ void   audio_loop();                  // pump the decoder; call from loop()
 
 bool   audio_play(const String& url); // start streaming a URL
 void   audio_stop();
+void   audio_shutdown();              // free the decoder + buffers for good (before OTA)
 bool   audio_isPlaying();
 
 void   audio_setVolume(uint8_t v);    // 0..21
