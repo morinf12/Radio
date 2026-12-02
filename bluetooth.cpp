@@ -21,12 +21,23 @@ static volatile bool s_outMuted = false;
 // Last time the phone sent audio data (muted or not). Used to double-check
 // the AVRCP play status, which some phones don't update reliably.
 static volatile uint32_t s_lastDataMs = 0;
+// Last time the phone sent audible (non-silent) audio. This is the ground
+// truth for "playing": AVRCP play-status notifications proved unreliable
+// (missed or stale after a skip while paused).
+static volatile uint32_t s_lastSoundMs = 0;
 
 class I2SPrint : public Print {
 public:
   size_t write(uint8_t b) override { return write(&b, 1); }
   size_t write(const uint8_t* buf, size_t len) override {
-    s_lastDataMs = millis();
+    uint32_t now = millis();
+    s_lastDataMs = now;
+    const int16_t* smp = (const int16_t*)buf;
+    size_t n = len / 2;
+    for (size_t i = 0; i < n; i += 8) {
+      int16_t v = smp[i];
+      if (v > 32 || v < -32) { s_lastSoundMs = now; break; }
+    }
     if (s_outMuted) return len;
     size_t written = 0;
     i2s_write(I2S_PORT, buf, len, &written, portMAX_DELAY);
@@ -103,6 +114,7 @@ static void onMetadata(uint8_t id, const uint8_t* text) {
 
 static void onPlayStatus(esp_avrc_playback_stat_t st) {
   s_avrcStatus = (int)st;
+  Serial.printf("[BT] phone play status: %d (0=stop 1=play 2=pause)\n", (int)st);
 }
 
 static void onPlayPos(uint32_t posMs) {
@@ -122,6 +134,9 @@ static void onTrackChange(uint8_t* /*id*/) {
   else                                      ended = true;   // app gives no position: assume end
   s_trackEnded = ended;
   s_trackEvent = true;
+  Serial.printf("[BT] track change: pos=%d len=%u ourSkip=%d -> %s\n",
+                pos == 0xFFFFFFFF ? -1 : (int)pos, (unsigned)len, ourSkip,
+                ended ? "end of track" : "skip");
   s_posMs = 0xFFFFFFFF;
   s_trackLenMs = 0;
 }
@@ -185,8 +200,18 @@ void bt_begin(const char* deviceName) {
 // Send pause/play and assume it worked until the phone says otherwise: the
 // phone doesn't always notify a play-status change it made at our request,
 // which left the status stuck on "playing" after a skip while paused.
-static void cmdPause() { s_sink.pause(); s_avrcStatus = ESP_AVRC_PLAYBACK_PAUSED; }
-static void cmdPlay()  { s_sink.play();  s_avrcStatus = ESP_AVRC_PLAYBACK_PLAYING; s_lastPlayCmd = millis(); }
+static void cmdPause() {
+  Serial.println(F("[BT] -> pause"));
+  s_sink.pause();
+  s_lastPauseCmd = millis();
+  s_lastPlayCmd  = 0;
+}
+static void cmdPlay() {
+  Serial.println(F("[BT] -> play"));
+  s_sink.play();
+  s_lastPlayCmd  = millis();
+  s_lastPauseCmd = 0;
+}
 
 static void holdPaused(uint32_t ms) {
   s_outMuted  = true;
@@ -204,7 +229,6 @@ void bt_loop() {
       Serial.println(F("[BT] end of track -> pause (one-track mode)"));
       holdPaused(4000);
       cmdPause();
-      s_lastPauseCmd = now;
     }
   }
 
@@ -216,7 +240,6 @@ void bt_loop() {
       s_outMuted  = false;
     } else if (bt_isPlaying() && now - s_lastPauseCmd > 400) {
       cmdPause();
-      s_lastPauseCmd = now;
     }
   }
 
@@ -238,14 +261,12 @@ bool bt_isConnected() { return s_sink.is_connected(); }
 
 bool bt_isPlaying() {
   if (!s_sink.is_connected()) return false;
-  int st = s_avrcStatus;
-  if (st == ESP_AVRC_PLAYBACK_PAUSED || st == ESP_AVRC_PLAYBACK_STOPPED) return false;
-  bool dataFlowing = millis() - s_lastDataMs < 1500;
-  // "Playing" per AVRCP but no audio for 1.5 s: the phone is actually paused
-  // (missed notification). Unknown status: trust the audio stream.
-  if (st == ESP_AVRC_PLAYBACK_PLAYING)
-    return dataFlowing || millis() - s_lastPlayCmd < 3000;   // grace while starting
-  return s_sink.get_audio_state() == ESP_A2D_AUDIO_STATE_STARTED && dataFlowing;
+  uint32_t now = millis();
+  // Just asked: assume the command took effect while the audio catches up.
+  if (s_lastPauseCmd && now - s_lastPauseCmd < 1000) return false;
+  if (s_lastPlayCmd  && now - s_lastPlayCmd  < 2500) return true;
+  // Otherwise: playing = we received audible sound in the last 1.5 s.
+  return now - s_lastSoundMs < 1500;
 }
 
 String bt_peerName() {
@@ -279,7 +300,7 @@ void bt_playPause() {
 static void skip(bool forward) {
   if (!s_sink.is_connected()) return;
   s_ourSkipAt = millis() | 1;
-  if (!bt_isPlaying()) holdPaused(3000);   // paused: stay paused on the new track
+  if (!bt_isPlaying()) holdPaused(5000);   // paused: stay paused on the new track
   if (forward) s_sink.next(); else s_sink.previous();
 }
 void bt_next() { skip(true); }
