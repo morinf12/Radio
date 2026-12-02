@@ -94,3 +94,90 @@ Le volume est géré uniquement par l'interface web.
   (schreibfaul1).
 - Le canvas d'affichage (134 KiB) est alloué en PSRAM si disponible,
   sinon le rendu se fait directement sur le panneau.
+
+## Mode Bluetooth (enceinte)
+
+La radio peut aussi servir d'enceinte Bluetooth (A2DP) pour un téléphone :
+YouTube Music, Spotify, etc. jouent depuis l'appli du téléphone, le son sort
+par le PCM5102.
+
+- **Passer en Bluetooth** : appui long (2 s) sur **STOP**, ou bouton
+  « Passer en mode Bluetooth » dans l'interface web. La radio redémarre.
+- **Associer** : sur le téléphone, chercher l'appareil nommé comme le nom
+  d'hôte (par défaut « Radio »). Au démarrage suivant, la radio se reconnecte
+  au dernier téléphone associé.
+- **Boutons en mode Bluetooth** : GAUCHE = piste précédente, DROITE = piste
+  suivante, ROND = lecture / pause, STOP (court) = déconnecter le téléphone,
+  STOP (2 s) = retour au mode radio.
+- **Écran** : nom du téléphone, titre et artiste (AVRCP).
+- **Volume** : réglé depuis le téléphone, mémorisé entre les redémarrages.
+
+Le Wi-Fi, l'interface web et l'OTA sont **coupés en mode Bluetooth** (pas
+assez de RAM sans PSRAM pour faire tourner Wi-Fi et Bluetooth Classic avec
+l'audio). Pour une mise à jour OTA, repasser d'abord en mode radio.
+
+**Secours** : maintenir **STOP** enfoncé pendant la mise sous tension force
+le mode radio.
+
+## Compiler avec l'Arduino IDE
+
+Le projet se compile aussi bien avec PlatformIO (`pio run`) qu'avec
+l'Arduino IDE 2.x. Ouvrir **`Radio.ino`** (le dossier doit rester nommé `Radio`).
+
+### 1. Carte ESP32
+
+- *Fichier > Préférences > URL de gestionnaire de cartes supplémentaires* :
+  `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
+- *Outils > Carte > Gestionnaire de carte* : installer **esp32 par Espressif,
+  version 2.0.17**. **Pas la 3.x** : ESP32-audioI2S 3.0.12 et `ledcSetup()`
+  exigent le cœur 2.x.
+
+### 2. Réglages (menu Outils)
+
+| Réglage          | Valeur                                              |
+|------------------|-----------------------------------------------------|
+| Carte            | ESP32 Dev Module                                    |
+| Partition Scheme | No OTA (2MB APP/2MB SPIFFS) *(voir note)*           |
+| Flash Mode       | DIO                                                 |
+| Flash Size       | 4MB (32Mb)                                          |
+| Upload Speed     | 921600                                              |
+| Core Debug Level | Warn                                                |
+
+Note : la vraie table de partitions est le fichier **`partitions.csv`** du
+projet (deux partitions OTA de 1,94 Mo, sans SPIFFS), que l'Arduino IDE utilise
+automatiquement quand il est dans le dossier du croquis. Le choix « No OTA
+(2MB APP) » sert seulement à ce que l'IDE accepte un programme de plus de
+1,9 Mo ; l'OTA fonctionne quand même grâce à `partitions.csv`.
+
+### 3. Bibliothèques
+
+Par *Outils > Gérer les bibliothèques* :
+- **ArduinoJson** (Benoit Blanchon), version 7.x
+- **Adafruit GFX Library**
+- **Adafruit ST7735 and ST7789 Library** (accepter d'installer Adafruit BusIO)
+
+Par *Croquis > Inclure une bibliothèque > Ajouter la bibliothèque .ZIP* :
+- ESP32-A2DP :
+  https://github.com/pschatzmann/ESP32-A2DP/archive/refs/heads/main.zip
+
+### 4. Mise à jour OTA depuis l'Arduino IDE
+
+*Croquis > Exporter les binaires compilés*, puis envoyer le fichier
+`build/.../Radio.ino.bin` par la page `/update` de la radio.
+
+La version affichée est la date de compilation (`FW_VERSION` dans `config.h`),
+car l'Arduino IDE n'exécute pas `version_build.py`.
+
+## Taille du firmware et partitions
+
+Radio + Bluetooth dépasse les 1,9 Mo d'une partition `min_spiffs`. Pour que
+ça tienne :
+
+- **`partitions.csv`** : deux partitions OTA de 1,94 Mo, pas de SPIFFS (non
+  utilisé). `nvs` reste au même endroit : Wi-Fi, stations et volume sont
+  conservés. **Ce changement exige un téléversement USB une seule fois**
+  (`pio run -t upload`) ; ensuite l'OTA fonctionne comme avant.
+- **ESP32-audioI2S 3.0.12 est copiée dans `src/audioI2S/`**, sans les
+  décodeurs Vorbis, Opus et FLAC (environ 127 Ko). MP3 et AAC fonctionnent ;
+  une station Vorbis/Opus/FLAC est refusée.
+

@@ -5,12 +5,14 @@
 // internal pull-ups.
 //
 // Mapping:
-//   LEFT  -> CTRL_PREV         (previous channel)
-//   RIGHT -> CTRL_NEXT         (next channel)
+//   LEFT  -> CTRL_PREV         (previous channel / previous track)
+//   RIGHT -> CTRL_NEXT         (next channel / next track)
 //   ROUND -> CTRL_PLAY_PAUSE   (play / pause)
-//   STOP  -> CTRL_STOP         (stop / disconnect)
+//   STOP  short press -> CTRL_STOP  (stop / disconnect), fired on release
+//   STOP  long press  -> CTRL_MODE  (switch Radio <-> Bluetooth), fired once
+//                                    after STOP_LONG_MS while still held
 //
-// Each press fires exactly one event - no auto-repeat (volume is web-UI only).
+// LEFT/RIGHT/ROUND fire immediately on press. No auto-repeat.
 
 static const uint8_t   s_pins[]   = {
   BTN_LEFT_PIN, BTN_RIGHT_PIN, BTN_ROUND_PIN, BTN_STOP_PIN
@@ -19,10 +21,16 @@ static const CtrlEvent s_events[] = {
   CTRL_PREV, CTRL_NEXT, CTRL_PLAY_PAUSE, CTRL_STOP
 };
 static const uint8_t NUM_BTNS = sizeof(s_pins) / sizeof(s_pins[0]);
+static const uint8_t STOP_IDX = 3;
 
-static const uint32_t DEBOUNCE_MS = 50;
+static const uint32_t DEBOUNCE_MS  = 50;
+static const uint32_t STOP_LONG_MS = 2000;
 
-static int8_t s_heldIdx = -1;
+static int8_t   s_heldIdx        = -1;
+static uint32_t s_pressStart     = 0;
+static bool     s_longFired      = false;
+static bool     s_ignoreRelease  = false;  // button was held at boot
+static bool     s_stopHeldAtBoot = false;
 
 // Simulated events injected from the web debug page. Tiny FIFO so several
 // rapid clicks are not dropped between poll() calls.
@@ -50,17 +58,43 @@ void controls_begin() {
   for (uint8_t i = 0; i < NUM_BTNS; i++) {
     pinMode(s_pins[i], INPUT_PULLUP);
   }
+  delay(5);   // let the pull-ups settle before sampling
+  if (digitalRead(BTN_STOP_PIN) == LOW) {
+    // STOP held while powering up = "rescue" request (force radio mode).
+    // Swallow this press so its release doesn't also fire CTRL_STOP.
+    s_stopHeldAtBoot = true;
+    s_heldIdx        = STOP_IDX;
+    s_ignoreRelease  = true;
+  }
 }
+
+bool controls_stopHeldAtBoot() { return s_stopHeldAtBoot; }
 
 CtrlEvent controls_poll() {
   // Web-injected events take priority so the debug page feels responsive.
   CtrlEvent inj = injectPop();
   if (inj != CTRL_NONE) return inj;
 
-  // Held button: wait for release. No auto-repeat - each press fires once.
   if (s_heldIdx >= 0) {
-    if (digitalRead(s_pins[s_heldIdx]) == LOW) return CTRL_NONE;
+    bool down = digitalRead(s_pins[s_heldIdx]) == LOW;
+
+    if (s_heldIdx == STOP_IDX && !s_ignoreRelease) {
+      if (down) {
+        if (!s_longFired && millis() - s_pressStart >= STOP_LONG_MS) {
+          s_longFired = true;
+          return CTRL_MODE;
+        }
+        return CTRL_NONE;
+      }
+      // Released.
+      s_heldIdx = -1;
+      return s_longFired ? CTRL_NONE : CTRL_STOP;
+    }
+
+    // Other buttons (or a press held since boot): wait for release.
+    if (down) return CTRL_NONE;
     s_heldIdx = -1;
+    s_ignoreRelease = false;
   }
 
   // Scan for a new press.
@@ -68,7 +102,11 @@ CtrlEvent controls_poll() {
     if (digitalRead(s_pins[i]) == LOW) {
       delay(DEBOUNCE_MS);
       if (digitalRead(s_pins[i]) == LOW) {
-        s_heldIdx = i;
+        s_heldIdx   = i;
+        s_pressStart = millis();
+        s_longFired = false;
+        // STOP is decided on release (short) or after STOP_LONG_MS (long).
+        if (i == STOP_IDX) return CTRL_NONE;
         return s_events[i];
       }
     }

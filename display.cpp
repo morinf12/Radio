@@ -67,6 +67,15 @@ static int     s_titleScroll = 0;
 static uint32_t s_lastScroll = 0;
 static bool    s_titleOverflows = false;  // true when title is wider than screen (needs scrolling)
 
+// Bluetooth mode state
+static bool    s_btMode      = false;
+static String  s_btName      = "";
+static bool    s_btConnected = false;
+static bool    s_btPlaying   = false;
+static String  s_btPeer      = "";
+static String  s_btTitle     = "";
+static String  s_btArtist    = "";
+
 #define TITLE_AREA_Y       170
 #define TITLE_AREA_H        24
 #define TITLE_FONT_W        12     // textSize 2 -> 6*2 px wide
@@ -106,7 +115,7 @@ static void flush() {
   s_tft.endWrite();
 }
 
-void display_begin() {
+void display_begin(bool allowCanvas) {
 #ifdef DISPLAY_DISABLED
   // TFT not wired - skip all SPI / panel init. The rest of the firmware
   // (Wi-Fi, audio, web UI, buttons) still uses the display_setXxx() setters
@@ -135,7 +144,7 @@ void display_begin() {
   // Off-screen framebuffer in PSRAM. The canvas itself has no rotation set;
   // it is laid out in the same orientation the panel uses after setRotation(),
   // so its (0,0) maps directly to the TFT's (0,0).
-  if (!s_canvas) s_canvas = new PSCanvas16(TFT_WIDTH, TFT_HEIGHT);
+  if (!s_canvas && allowCanvas) s_canvas = new PSCanvas16(TFT_WIDTH, TFT_HEIGHT);
   if (s_canvas && s_canvas->ok()) {
     s_gfx = s_canvas;
     Serial.println(F("[Display] using off-screen canvas"));
@@ -231,14 +240,103 @@ void display_setBacklight(uint8_t pct) {
 uint8_t display_getBacklight() { return s_backlight; }
 void    display_forceRedraw()  { s_dirty = true; }
 
+void display_setBluetoothMode(const String& deviceName) {
+  s_btMode = true;
+  s_btName = deviceName;
+  s_dirty  = true;
+}
+void display_setBtState(bool connected, bool playing, const String& peerName) {
+  if (connected != s_btConnected || playing != s_btPlaying || peerName != s_btPeer) {
+    s_btConnected = connected; s_btPlaying = playing; s_btPeer = peerName;
+    if (!connected) { s_btTitle = ""; s_btArtist = ""; }
+    s_dirty = true;
+  }
+}
+void display_setBtTrack(const String& title, const String& artist) {
+  if (title != s_btTitle || artist != s_btArtist) {
+    s_btTitle = title; s_btArtist = artist; s_dirty = true;
+  }
+}
+
+// The built-in 5x7 GFX font is plain ASCII: fold UTF-8 accents (French titles,
+// typographic quotes...) to their closest ASCII equivalent so they don't show
+// up as garbage.
+static String asciiFold(const String& in) {
+  // U+00C0 .. U+00FF
+  static const char LATIN1[] =
+    "AAAAAAACEEEEIIII" "DNOOOOOxOUUUUYPs"
+    "aaaaaaaceeeeiiii" "dnooooo/ouuuuypy";
+  String out;
+  out.reserve(in.length());
+  const char* s = in.c_str();
+  while (*s) {
+    uint8_t c = (uint8_t)*s;
+    if (c < 0x80) { out += (char)c; s++; continue; }
+    if ((c & 0xE0) == 0xC0 && s[1]) {
+      uint16_t cp = ((c & 0x1F) << 6) | (s[1] & 0x3F);
+      if (cp >= 0xC0 && cp <= 0xFF) out += LATIN1[cp - 0xC0];
+      else if (cp == 0x152)         out += "OE";
+      else if (cp == 0x153)         out += "oe";
+      else if (cp == 0xA0)          out += ' ';
+      s += 2; continue;
+    }
+    if ((c & 0xF0) == 0xE0 && s[1] && s[2]) {
+      uint16_t cp = ((c & 0x0F) << 12) | ((s[1] & 0x3F) << 6) | (s[2] & 0x3F);
+      if      (cp == 0x2018 || cp == 0x2019) out += '\'';
+      else if (cp == 0x201C || cp == 0x201D) out += '"';
+      else if (cp == 0x2013 || cp == 0x2014) out += '-';
+      else if (cp == 0x2026)                 out += "...";
+      s += 3; continue;
+    }
+    if ((c & 0xF8) == 0xF0 && s[1] && s[2] && s[3]) { s += 4; continue; }  // emoji
+    s++;   // stray byte
+  }
+  return out;
+}
+
+// Word-wrapped text with the current text size. Last line gets "..." when the
+// text doesn't fit. Returns the number of lines drawn.
+static int drawWrapped(const String& text, int x, int y, int maxChars,
+                       int maxLines, int lineH) {
+  int start = 0, n = text.length(), lines = 0;
+  while (start < n && lines < maxLines) {
+    while (start < n && text[start] == ' ') start++;
+    if (start >= n) break;
+    String line;
+    int end = start + maxChars;
+    if (end >= n) { line = text.substring(start); start = n; }
+    else {
+      int brk = text.lastIndexOf(' ', end);
+      if (brk <= start) brk = end;           // single long word: hard cut
+      line = text.substring(start, brk);
+      start = brk;
+    }
+    if (lines == maxLines - 1 && start < n) {
+      if ((int)line.length() > maxChars - 3) line = line.substring(0, maxChars - 3);
+      line += "...";
+    }
+    g.setCursor(x, y + lines * lineH);
+    g.print(line);
+    lines++;
+  }
+  return lines;
+}
+
 static void drawHeader() {
   g.fillRoundRect(SAFE_X, SAFE_Y, SAFE_W, 32, 6, COL_ACCENT);
   g.setTextColor(0xFFFF);
   g.setTextSize(2);
   g.setCursor(SAFE_X + 23, SAFE_Y + 8);
-  g.print("Radio");
-  // Wi-Fi indicator (right side)
+  g.print(s_btMode ? "Bluetooth" : "Radio");
   g.setTextSize(1);
+  if (s_btMode) {
+    g.setCursor(SAFE_X + SAFE_W - 70, SAFE_Y + 4);
+    g.print("BT");
+    g.setCursor(SAFE_X + SAFE_W - 70, SAFE_Y + 16);
+    g.print(s_btConnected ? "Connecte" : "En attente");
+    return;
+  }
+  // Wi-Fi indicator (right side)
   g.setCursor(SAFE_X + SAFE_W - 70, SAFE_Y + 4);
   g.print(s_wifiOk ? "WiFi OK" : "AP mode");
   g.setCursor(SAFE_X + SAFE_W - 70, SAFE_Y + 16);
@@ -288,6 +386,61 @@ static void drawStationCard() {
   g.setTextSize(1);
 }
 
+// Bluetooth mode card: waiting-for-phone screen, or the current track.
+static void drawBtCard() {
+  int x = SAFE_X;
+  int y = SAFE_Y + 36;
+  int w = SAFE_W;
+  const int h = 128;
+  g.fillRoundRect(x, y, w, h, 8, COL_CARD);
+  g.drawRoundRect(x, y, w, h, 8, 0x2186);
+  g.setTextWrap(false);
+
+  g.setTextColor(COL_MUTED);
+  g.setTextSize(1);
+  g.setCursor(x + 8, y + 6);
+  g.print("BLUETOOTH");
+  if (s_btConnected && s_btPeer.length()) {
+    g.print("  -  ");
+    g.print(asciiFold(s_btPeer).substring(0, 30));
+  }
+
+  const int maxChars = (w - 16) / 12;     // text size 2 = 12 px per char
+
+  if (s_status.length()) {                // transient message (switching...)
+    g.setTextSize(2);
+    g.setTextColor(COL_FG);
+    drawWrapped(asciiFold(s_status), x + 8, y + 40, maxChars, 3, 22);
+    g.setTextSize(1);
+    return;
+  }
+
+  if (!s_btConnected) {
+    g.setTextSize(2);
+    g.setTextColor(COL_FG);
+    g.setCursor(x + 8, y + 30); g.print("En attente d'un");
+    g.setCursor(x + 8, y + 52); g.print("appareil...");
+    g.setTextSize(1);
+    g.setTextColor(COL_MUTED);
+    g.setCursor(x + 8, y + 90);  g.print("Associer : ");
+    g.setTextColor(COL_OK);      g.print(asciiFold(s_btName));
+    g.setTextColor(COL_MUTED);
+    g.setCursor(x + 8, y + 106); g.print("STOP 2 s : retour au mode radio");
+    return;
+  }
+
+  String title = asciiFold(s_btTitle);
+  if (!title.length()) title = s_btPlaying ? "Lecture" : "Connecte";
+  g.setTextSize(2);
+  g.setTextColor(COL_FG);
+  drawWrapped(title, x + 8, y + 24, maxChars, 3, 22);
+  if (s_btArtist.length()) {
+    g.setTextColor(COL_MUTED);
+    drawWrapped(asciiFold(s_btArtist), x + 8, y + 98, maxChars, 1, 22);
+  }
+  g.setTextSize(1);
+}
+
 // ---------------- Transport icons (PLAY / PAUSE / STOP) ----------------------
 // Three centered glyphs below the station card. The icon matching the current
 // playback state is highlighted; the others are drawn in a dim "inactive"
@@ -295,6 +448,10 @@ static void drawStationCard() {
 enum TransportState { TS_STOP = 0, TS_PAUSE, TS_PLAY };
 
 static TransportState currentTransport() {
+  if (s_btMode) {
+    if (!s_btConnected) return TS_STOP;
+    return s_btPlaying ? TS_PLAY : TS_PAUSE;
+  }
   if (!audio_isPlaying()) {
     // Not actively decoding: STOP unless we are mid-connect with a URL set.
     if (audio_currentUrl().length() == 0) return TS_STOP;
@@ -371,7 +528,7 @@ void display_loop() {
     s_dirty = false;
     g.fillScreen(COL_BG);
     drawHeader();
-    drawStationCard();
+    if (s_btMode) drawBtCard(); else drawStationCard();
     drawTransportIcons();
     flush();
   }

@@ -62,6 +62,17 @@
 // buttons) can be brought up without crashing on SPI traffic to nowhere.
 //#define DISPLAY_DISABLED
 
+// ---------------- Firmware version -------------------------------------------
+// PlatformIO injects FW_VERSION / FW_RELEASE from version_build.py. The
+// Arduino IDE doesn't run that script, so fall back to the build date. Set
+// FW_RELEASE to the GitHub tag by hand if you publish an Arduino IDE build.
+#ifndef FW_VERSION
+#define FW_VERSION  "A" __DATE__ " " __TIME__
+#endif
+#ifndef FW_RELEASE
+#define FW_RELEASE  "arduino-ide"
+#endif
+
 // ---------------- Theme colors (RGB565) --------------------------------------
 #define COL_BG          0x10A2          // #0e1726
 #define COL_CARD        0x1985          // #161f33

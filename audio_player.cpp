@@ -1,6 +1,7 @@
 #include "audio_player.h"
 #include "config.h"
-#include <Audio.h>
+// Trimmed copy of ESP32-audioI2S 3.0.12 (MP3 + AAC only), see src/audioI2S/
+#include "src/audioI2S/Audio.h"
 #include <Preferences.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>

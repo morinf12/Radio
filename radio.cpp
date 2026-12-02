@@ -1,12 +1,19 @@
 // =============================================================================
 //  ESP32 Internet Radio - main entry point
 //  Hardware: ESP32 (Wemos MiniKit) + ST7789V3 (240x280) + PCM5102 I2S DAC
-//            + KY-040 rotary encoder + 2 push buttons (prev/next)
+//            + 4 push buttons (prev / next / play-pause / stop)
+//
+//  Two run modes (persisted in NVS, switching = save + reboot):
+//    - Radio     : Wi-Fi, web UI, OTA, Internet radio streaming
+//    - Bluetooth : A2DP speaker for a phone (no Wi-Fi: not enough RAM for both)
+//  Long press STOP (2 s) toggles the mode. Holding STOP while powering up
+//  forces Radio mode (rescue, e.g. to get the web UI / OTA back).
 // =============================================================================
 #include <Arduino.h>
 #include <WiFi.h>
 #include <Preferences.h>
 #include <esp_log.h>
+#include <esp_bt.h>
 
 #include "config.h"
 #include "display.h"
@@ -14,7 +21,33 @@
 #include "controls.h"
 #include "stations.h"
 #include "webui.h"
+#include "mode.h"
+#include "bluetooth.h"
 
+static String loadHostname() {
+  String hostname;
+  Preferences p;
+  if (p.begin("wifi", true)) {
+    hostname = p.getString("hostname", "radio");
+    p.end();
+  }
+  if (hostname.length() == 0) hostname = "radio";
+  return hostname;
+}
+
+// The mode switch fires while STOP is still held (after 2 s). Reboot only once
+// it is released: otherwise the new boot sees STOP held and takes it as the
+// "force radio mode" rescue request.
+static void switchModeAfterRelease(RunMode m) {
+  uint32_t t0 = millis();
+  while (digitalRead(BTN_STOP_PIN) == LOW && millis() - t0 < 10000) delay(10);
+  delay(100);   // debounce the release
+  mode_switchTo(m);   // reboots
+}
+
+// =============================================================================
+//  Radio mode
+// =============================================================================
 static void playCurrent() {
   int idx = stations_currentIndex();
   if (idx < 0 || idx >= stations_count()) return;
@@ -38,41 +71,14 @@ static void changeStation(int delta) {
   playCurrent();
 }
 
-void setup() {
-  Serial.begin(115200);
-  delay(200);
-  Serial.println(F("\n[Radio] boot"));
+static void setupRadio(const String& hostname) {
+  // The Bluetooth library is linked in (for Bluetooth mode), which keeps the
+  // core from freeing the BT controller's reserved RAM at boot. We don't use
+  // BT in this mode, so hand that RAM back to the heap for Wi-Fi + audio.
+  esp_bt_controller_mem_release(ESP_BT_MODE_BTDM);
 
-  // Silence the harmless "nvs_open failed: NOT_FOUND" error logged by
-  // Preferences when opening a non-existent namespace read-only (happens
-  // on a freshly-erased chip until the first write creates the namespace).
-  esp_log_level_set("nvs", ESP_LOG_NONE);
-
-  // Restore display backlight
-  uint8_t bl = DEFAULT_BACKLIGHT;
-  {
-    Preferences p;
-    if (p.begin("radio", true)) {
-      bl = p.getUChar("bl", DEFAULT_BACKLIGHT);
-      p.end();
-    }
-  }
-  display_begin();
-  display_setBacklight(bl);
-
-  // Splash screen (hostname is what the web UI publishes via mDNS / DHCP).
-  String hostname;
-  {
-    Preferences p;
-    if (p.begin("wifi", true)) {
-      hostname = p.getString("hostname", "radio");
-      p.end();
-    }
-    if (hostname.length() == 0) hostname = "radio";
-  }
   display_showBoot(hostname.c_str());
 
-  controls_begin();
   stations_begin();
 
   // Wi-Fi + web server (also handles captive-portal AP fallback).
@@ -107,7 +113,7 @@ void setup() {
   }
 }
 
-void loop() {
+static void loopRadio() {
   // Audio MUST be pumped continuously to keep the I2S buffer full.
   audio_loop();
 
@@ -126,6 +132,13 @@ void loop() {
         audio_stop();
         display_setStatus("Arrete");
       }
+      break;
+    case CTRL_MODE:
+      audio_stop();
+      display_setStatus("Passage en Bluetooth... relachez STOP");
+      display_forceRedraw();
+      display_loop();
+      switchModeAfterRelease(MODE_BLUETOOTH);
       break;
     default: break;
   }
@@ -167,4 +180,97 @@ void loop() {
 
   display_loop();
   webui_loop();
+}
+
+// =============================================================================
+//  Bluetooth mode
+// =============================================================================
+static void setupBluetooth(const String& hostname) {
+  // Use the hostname with a capital first letter as the Bluetooth name
+  // ("radio" -> "Radio"), so the phone shows something friendly.
+  String name = hostname;
+  name.setCharAt(0, toupper(name.charAt(0)));
+
+  display_setBluetoothMode(name);
+  display_setBtState(false, false, "");
+  display_setStatus("Demarrage Bluetooth...");
+  display_loop();
+
+  bt_begin(name.c_str());
+  display_setStatus("");
+}
+
+static void loopBluetooth() {
+  bt_loop();
+
+  switch (controls_poll()) {
+    case CTRL_PREV:       bt_prev();       break;
+    case CTRL_NEXT:       bt_next();       break;
+    case CTRL_PLAY_PAUSE: bt_playPause();  break;
+    case CTRL_STOP:       bt_disconnect(); break;
+    case CTRL_MODE:
+      bt_disconnect();
+      display_setStatus("Passage en radio... relachez STOP");
+      display_loop();
+      switchModeAfterRelease(MODE_RADIO);
+      break;
+    default: break;
+  }
+
+  // Connection / playback state and track info, polled 4x per second.
+  static uint32_t s_lastPoll = 0;
+  if (millis() - s_lastPoll > 250) {
+    s_lastPoll = millis();
+    display_setBtState(bt_isConnected(), bt_isPlaying(), bt_peerName());
+    String title, artist;
+    if (bt_takeMetadata(title, artist)) display_setBtTrack(title, artist);
+  }
+
+  display_loop();
+  delay(10);
+}
+
+// =============================================================================
+void setup() {
+  Serial.begin(115200);
+  delay(200);
+  Serial.println(F("\n[Radio] boot"));
+
+  // Silence the harmless "nvs_open failed: NOT_FOUND" error logged by
+  // Preferences when opening a non-existent namespace read-only (happens
+  // on a freshly-erased chip until the first write creates the namespace).
+  esp_log_level_set("nvs", ESP_LOG_NONE);
+
+  // Buttons first: holding STOP at power-up forces Radio mode.
+  controls_begin();
+  RunMode mode = mode_load();
+  if (controls_stopHeldAtBoot() && mode != MODE_RADIO) {
+    Serial.println(F("[Mode] STOP held at boot -> forcing radio mode"));
+    mode_save(MODE_RADIO);
+    mode = MODE_RADIO;
+  }
+  Serial.printf("[Mode] %s\n", mode_name(mode));
+
+  // Restore display backlight
+  uint8_t bl = DEFAULT_BACKLIGHT;
+  {
+    Preferences p;
+    if (p.begin("radio", true)) {
+      bl = p.getUChar("bl", DEFAULT_BACKLIGHT);
+      p.end();
+    }
+  }
+  // In Bluetooth mode the Bluetooth stack needs the RAM that the full-screen
+  // off-screen canvas would take, so draw straight to the panel instead.
+  display_begin(/*allowCanvas=*/mode == MODE_RADIO);
+  display_setBacklight(bl);
+
+  String hostname = loadHostname();
+  if (mode == MODE_BLUETOOTH) setupBluetooth(hostname);
+  else                        setupRadio(hostname);
+}
+
+void loop() {
+  if (mode_get() == MODE_BLUETOOTH) loopBluetooth();
+  else                              loopRadio();
 }

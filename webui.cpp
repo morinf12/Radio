@@ -4,6 +4,7 @@
 #include "audio_player.h"
 #include "display.h"
 #include "controls.h"
+#include "mode.h"
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <ESPmDNS.h>
@@ -124,6 +125,16 @@ static const char INDEX_HTML[] PROGMEM = R"HTML(
     <button class="primary" onclick="saveDisplay()">Enregistrer</button>
   </section>
 
+  <section class="card">
+    <h2>Mode Bluetooth</h2>
+    <p style="font-size:13px;color:#9fb3d1;margin:0 0 10px">
+      La radio devient une enceinte Bluetooth pour ton t&eacute;l&eacute;phone
+      (YouTube Music, Spotify...). Le Wi-Fi et cette page sont coup&eacute;s
+      dans ce mode. Pour revenir&nbsp;: maintiens <b>STOP</b> 2&nbsp;s.
+    </p>
+    <button class="primary" onclick="toBluetooth()">Passer en mode Bluetooth</button>
+  </section>
+
   <footer>
     <div id="fwver">Firmware: ...</div>
     <a href="/wifi">Configuration Wi-Fi</a> &nbsp;|&nbsp;
@@ -220,6 +231,15 @@ fetch('/api/version').then(r=>r.json()).then(d=>{
   if (d.release) t += ' (' + d.release + ')';
   document.getElementById('fwver').textContent = t;
 });
+
+function toBluetooth() {
+  if (!confirm('Passer en mode Bluetooth ? La radio va red\u00e9marrer.')) return;
+  fetch('/api/mode?m=bt', { method:'POST' }).catch(()=>{}).finally(()=>{
+    document.querySelector('main').innerHTML =
+      '<section class="card"><h2>Mode Bluetooth</h2><p>La radio red\u00e9marre en enceinte Bluetooth. ' +
+      'Cette page n\'est plus disponible.<br><br>Pour revenir en mode radio, maintiens STOP 2 s.</p></section>';
+  });
+}
 
 loadStations();
 setInterval(refreshNow, 3000);
@@ -678,6 +698,7 @@ static void hDebugPress() {
   else if (b == "right") ev = CTRL_NEXT;
   else if (b == "round") ev = CTRL_PLAY_PAUSE;
   else if (b == "stop")  ev = CTRL_STOP;
+  else if (b == "mode")  ev = CTRL_MODE;
   if (ev != CTRL_NONE) controls_inject(ev);
   s_server.send(200, "application/json", "{\"ok\":true}");
 }
@@ -867,6 +888,18 @@ static void hWifiReset() {
   s_prefs.remove("ssid"); s_prefs.remove("pass");
   s_server.send(200, "application/json", "{\"ok\":true}");
   delay(500); ESP.restart();
+}
+
+static void hMode() {
+  String m = s_server.hasArg("m") ? s_server.arg("m") : "";
+  if (m != "bt" && m != "radio") {
+    s_server.send(400, "application/json", "{\"ok\":false}");
+    return;
+  }
+  s_server.send(200, "application/json", "{\"ok\":true}");
+  delay(500);
+  audio_stop();
+  mode_switchTo(m == "bt" ? MODE_BLUETOOTH : MODE_RADIO);   // reboots
 }
 
 static void hReboot() {
@@ -1184,6 +1217,7 @@ void webui_begin() {
   s_server.on("/api/wifi/reset",      HTTP_POST, hWifiReset);
   s_server.on("/api/wifi/hostname",   hWifiHostname);
   s_server.on("/api/reboot",          HTTP_POST, hReboot);
+  s_server.on("/api/mode",            HTTP_POST, hMode);
 
   // Captive-portal catch-alls
   s_server.on("/generate_204",        hCaptive);
