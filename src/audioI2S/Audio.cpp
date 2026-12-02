@@ -282,6 +282,7 @@ Audio::Audio(bool internalDAC /* = false */, uint8_t channelEnabled /* = I2S_SLO
 }
 //------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 Audio::~Audio() {
+    stopAudioTask();  // [radio] the decode task must not outlive the object
     // I2Sstop(m_i2s_num);
     // InBuff.~AudioBuffer(); #215 the AudioBuffer is automatically destroyed by the destructor
     setDefaults();
@@ -6331,10 +6332,12 @@ void Audio::stopAudioTask()  {
         log_i("audio task is not running.");
         return;
     }
+    // [radio] Let the task leave its loop and delete itself (it clears the
+    // handle), instead of vTaskDelete() from outside while it may hold
+    // mutex_playAudioData or be inside the I2S driver.
     m_f_audioTaskIsRunning = false;
-    if (m_audioTaskHandle != nullptr) {
-        vTaskDelete(m_audioTaskHandle);
-        m_audioTaskHandle = nullptr;
+    for (int i = 0; i < 200 && *(volatile TaskHandle_t*)&m_audioTaskHandle != nullptr; i++) {
+        vTaskDelay(5 / portTICK_PERIOD_MS);
     }
 }
 
@@ -6348,6 +6351,7 @@ void Audio::audioTask() {
         vTaskDelay(7 / portTICK_PERIOD_MS);  // periodically every 7 ms
         performAudioTask();
     }
+    m_audioTaskHandle = nullptr;  // [radio] tells stopAudioTask() we are done
     vTaskDelete(nullptr);  // Delete this task
 }
 

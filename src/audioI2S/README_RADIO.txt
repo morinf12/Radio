@@ -7,4 +7,6 @@ Modifications pour la radio :
   Seuls leurs fichiers .h sont gardes ; codec_stubs.cpp fournit des fonctions
   vides : un flux Vorbis/Opus/FLAC est refuse ("could not be initialized").
 - MP3 et AAC fonctionnent normalement.
-- Aucune autre modification de Audio.cpp / Audio.h.
+- Audio.cpp : le destructeur arrete la tache interne "PeriodicTask", et
+  stopAudioTask() la laisse se terminer d'elle-meme (avant : elle survivait
+  a delete et plantait). Lignes marquees [radio].
