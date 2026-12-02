@@ -941,13 +941,22 @@ static void hOtaResult() {
 static void hOtaUpload() {
   HTTPUpload& up = s_server.upload();
   if (up.status == UPLOAD_FILE_START) {
-    Serial.printf("[OTA] start: %s\n", up.filename.c_str());
+    // Stop the stream first: the ~2 MB upload then gets the CPU, Wi-Fi and
+    // RAM to itself instead of competing with the audio task.
+    audio_stop();
+    display_setStatus("Mise a jour...");
+    Serial.printf("[OTA] start: %s, free heap %u\n",
+                  up.filename.c_str(), (unsigned)ESP.getFreeHeap());
     if (!Update.begin(UPDATE_SIZE_UNKNOWN)) Update.printError(Serial);
   } else if (up.status == UPLOAD_FILE_WRITE) {
-    if (Update.write(up.buf, up.currentSize) != up.currentSize) Update.printError(Serial);
+    if (Update.isRunning() &&
+        Update.write(up.buf, up.currentSize) != up.currentSize) Update.printError(Serial);
   } else if (up.status == UPLOAD_FILE_END) {
     if (Update.end(true)) Serial.printf("[OTA] done: %u bytes\n", up.totalSize);
     else                  Update.printError(Serial);
+  } else if (up.status == UPLOAD_FILE_ABORTED) {
+    Update.abort();
+    Serial.println(F("[OTA] upload aborted"));
   }
 }
 
