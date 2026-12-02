@@ -123,6 +123,7 @@ static void loopRadio() {
     case CTRL_PREV:       changeStation(-1); break;
     case CTRL_NEXT:       changeStation(+1); break;
     case CTRL_PLAY_PAUSE:
+    case CTRL_PLAY_LONG:      // no long-press action in radio mode
       if (audio_isPlaying()) { audio_setMute(!audio_isMuted());
                                display_setVolume(audio_getVolume(), MAX_VOLUME, audio_isMuted()); }
       else                    playCurrent();
@@ -197,6 +198,7 @@ static void setupBluetooth(const String& hostname) {
   display_loop();
 
   bt_begin(name.c_str());
+  display_setBtOneTrack(bt_oneTrack());
   display_setStatus("");
 }
 
@@ -218,6 +220,14 @@ static void loopBluetooth() {
     case CTRL_STOP:
       display_setStatus("Maintenir STOP 2 s pour le mode radio");
       s_hintUntil = millis() + 2000;
+      break;
+    case CTRL_PLAY_LONG:
+      bt_setOneTrack(!bt_oneTrack());
+      display_setBtOneTrack(bt_oneTrack());
+      display_setStatus(bt_oneTrack()
+        ? "Une piste a la fois : pause a la fin de chaque piste"
+        : "Lecture continue");
+      s_hintUntil = millis() + 2500;
       break;
     case CTRL_MODE:
       bt_disconnect();

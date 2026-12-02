@@ -107,9 +107,15 @@ par le PCM5102.
   d'hôte (par défaut « Radio »). Au démarrage suivant, la radio se reconnecte
   au dernier téléphone associé.
 - **Boutons en mode Bluetooth** : GAUCHE = piste précédente, DROITE = piste
-  suivante, ROND = lecture / pause, STOP (court) = rappel à l'écran,
+  suivante, ROND = lecture / pause (appui long : une piste à la fois), STOP (court) = rappel à l'écran,
   STOP (2 s) = retour au mode radio.
 - **Écran** : nom du téléphone, titre et artiste (AVRCP).
+- **Une piste à la fois** : appui long (1 s) sur **ROND** active ou désactive
+  ce mode (« 1 piste » en haut à droite). À la fin d'une piste, la radio met
+  le téléphone en pause sur la piste suivante au lieu de continuer. ROND la
+  relance.
+- **En pause**, GAUCHE / DROITE changent de piste **sans relancer** la
+  lecture.
 - **Volume** : réglé depuis le téléphone, mémorisé entre les redémarrages.
 
 Le Wi-Fi, l'interface web et l'OTA sont **coupés en mode Bluetooth** (pas

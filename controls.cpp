@@ -7,12 +7,13 @@
 // Mapping:
 //   LEFT  -> CTRL_PREV         (previous channel / previous track)
 //   RIGHT -> CTRL_NEXT         (next channel / next track)
-//   ROUND -> CTRL_PLAY_PAUSE   (play / pause)
-//   STOP  short press -> CTRL_STOP  (stop / disconnect), fired on release
-//   STOP  long press  -> CTRL_MODE  (switch Radio <-> Bluetooth), fired once
-//                                    after STOP_LONG_MS while still held
+//   ROUND short press -> CTRL_PLAY_PAUSE (play / pause), fired on release
+//   ROUND long press  -> CTRL_PLAY_LONG  (one-track mode), after 1 s held
+//   STOP  short press -> CTRL_STOP       (stop), fired on release
+//   STOP  long press  -> CTRL_MODE       (switch Radio <-> Bluetooth), after 2 s
 //
-// LEFT/RIGHT/ROUND fire immediately on press. No auto-repeat.
+// LEFT/RIGHT fire immediately on press. Buttons with a long-press action fire
+// their short event on release instead. No auto-repeat.
 
 static const uint8_t   s_pins[]   = {
   BTN_LEFT_PIN, BTN_RIGHT_PIN, BTN_ROUND_PIN, BTN_STOP_PIN
@@ -22,9 +23,11 @@ static const CtrlEvent s_events[] = {
 };
 static const uint8_t NUM_BTNS = sizeof(s_pins) / sizeof(s_pins[0]);
 static const uint8_t STOP_IDX = 3;
+// Long-press duration (0 = no long press) and event, per button.
+static const uint32_t  s_longMs[]  = { 0, 0, 1000, 2000 };
+static const CtrlEvent s_longEv[]  = { CTRL_NONE, CTRL_NONE, CTRL_PLAY_LONG, CTRL_MODE };
 
 static const uint32_t DEBOUNCE_MS  = 50;
-static const uint32_t STOP_LONG_MS = 2000;
 
 static int8_t   s_heldIdx        = -1;
 static uint32_t s_pressStart     = 0;
@@ -78,17 +81,18 @@ CtrlEvent controls_poll() {
   if (s_heldIdx >= 0) {
     bool down = digitalRead(s_pins[s_heldIdx]) == LOW;
 
-    if (s_heldIdx == STOP_IDX && !s_ignoreRelease) {
+    if (s_longMs[s_heldIdx] && !s_ignoreRelease) {
       if (down) {
-        if (!s_longFired && millis() - s_pressStart >= STOP_LONG_MS) {
+        if (!s_longFired && millis() - s_pressStart >= s_longMs[s_heldIdx]) {
           s_longFired = true;
-          return CTRL_MODE;
+          return s_longEv[s_heldIdx];
         }
         return CTRL_NONE;
       }
       // Released.
+      uint8_t idx = (uint8_t)s_heldIdx;
       s_heldIdx = -1;
-      return s_longFired ? CTRL_NONE : CTRL_STOP;
+      return s_longFired ? CTRL_NONE : s_events[idx];
     }
 
     // Other buttons (or a press held since boot): wait for release.
@@ -105,8 +109,8 @@ CtrlEvent controls_poll() {
         s_heldIdx   = i;
         s_pressStart = millis();
         s_longFired = false;
-        // STOP is decided on release (short) or after STOP_LONG_MS (long).
-        if (i == STOP_IDX) return CTRL_NONE;
+        // Buttons with a long press are decided on release or after the delay.
+        if (s_longMs[i]) return CTRL_NONE;
         return s_events[i];
       }
     }
