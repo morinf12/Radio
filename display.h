@@ -27,4 +27,3 @@ void   display_forceRedraw();
 void   display_setBluetoothMode(const String& deviceName);
 void   display_setBtState(bool connected, bool playing, const String& peerName);
 void   display_setBtTrack(const String& title, const String& artist);
-void   display_setBtOneTrack(bool on);   // "1 piste" indicator in the header

@@ -75,7 +75,6 @@ static bool    s_btPlaying   = false;
 static String  s_btPeer      = "";
 static String  s_btTitle     = "";
 static String  s_btArtist    = "";
-static bool    s_btOneTrack  = false;
 
 #define TITLE_AREA_Y       170
 #define TITLE_AREA_H        24
@@ -253,9 +252,6 @@ void display_setBtState(bool connected, bool playing, const String& peerName) {
     s_dirty = true;
   }
 }
-void display_setBtOneTrack(bool on) {
-  if (on != s_btOneTrack) { s_btOneTrack = on; s_dirty = true; }
-}
 void display_setBtTrack(const String& title, const String& artist) {
   if (title != s_btTitle || artist != s_btArtist) {
     s_btTitle = title; s_btArtist = artist; s_dirty = true;
@@ -335,7 +331,7 @@ static void drawHeader() {
   g.setTextSize(1);
   if (s_btMode) {
     g.setCursor(SAFE_X + SAFE_W - 70, SAFE_Y + 4);
-    g.print(s_btOneTrack ? "BT  1 piste" : "BT");
+    g.print("BT");
     g.setCursor(SAFE_X + SAFE_W - 70, SAFE_Y + 16);
     g.print(s_btConnected ? "Connecte" : "En attente");
     return;

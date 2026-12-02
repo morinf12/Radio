@@ -9,7 +9,6 @@ enum CtrlEvent {
   CTRL_PLAY_PAUSE,     // ROUND -> play / pause
   CTRL_STOP,           // STOP  short press -> stop playback (disconnect)
   CTRL_MODE,           // STOP  long press (2 s) -> switch Radio <-> Bluetooth
-  CTRL_PLAY_LONG,      // ROUND long press (1 s) -> Bluetooth: one-track mode on/off
 };
 
 void       controls_begin();
