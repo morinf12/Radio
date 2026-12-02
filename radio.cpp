@@ -203,11 +203,22 @@ static void setupBluetooth(const String& hostname) {
 static void loopBluetooth() {
   bt_loop();
 
+  // A short STOP press only shows a hint (it used to disconnect the phone,
+  // which was too easy to trigger by accident). Clear the hint after 2 s.
+  static uint32_t s_hintUntil = 0;
+  if (s_hintUntil && (int32_t)(millis() - s_hintUntil) >= 0) {
+    s_hintUntil = 0;
+    display_setStatus("");
+  }
+
   switch (controls_poll()) {
     case CTRL_PREV:       bt_prev();       break;
     case CTRL_NEXT:       bt_next();       break;
     case CTRL_PLAY_PAUSE: bt_playPause();  break;
-    case CTRL_STOP:       bt_disconnect(); break;
+    case CTRL_STOP:
+      display_setStatus("Maintenir STOP 2 s pour le mode radio");
+      s_hintUntil = millis() + 2000;
+      break;
     case CTRL_MODE:
       bt_disconnect();
       display_setStatus("Passage en radio... relachez STOP");
