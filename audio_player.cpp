@@ -30,8 +30,14 @@ struct AudioLock {
   ~AudioLock() { if (s_audioMux) xSemaphoreGive(s_audioMux); }
 };
 
+// Set by audio_shutdown(): the audio task leaves its loop and deletes itself.
+// (Deleting it from outside while it waits on s_audioMux corrupted the mutex
+// on this dual-core FreeRTOS -> "assert failed: spinlock_acquire" crash.)
+static volatile bool s_quit     = false;
+static volatile bool s_taskDone = false;
+
 static void audioTaskFn(void*) {
-  for (;;) {
+  while (!s_quit) {
     {
       AudioLock lk;
       if (s_audio) s_audio->loop();
@@ -39,6 +45,8 @@ static void audioTaskFn(void*) {
     // Yield briefly so lower-priority tasks (main loop, WiFi) can run.
     vTaskDelay(1);
   }
+  s_taskDone = true;
+  vTaskDelete(NULL);
 }
 
 void audio_begin() {
@@ -67,13 +75,23 @@ void audio_begin() {
 
 void audio_shutdown() {
   if (!s_audio) return;
-  {
-    AudioLock lk;                 // the audio task is not inside loop() now
-    if (s_audioTask) { vTaskDelete(s_audioTask); s_audioTask = nullptr; }
-    s_audio->stopSong();
-    delete s_audio;               // frees the 64 KB ring buffer, decoder & I2S
-    s_audio = nullptr;
+  if (s_audioTask) {
+    // Ask the task to stop by itself and wait for it (lock NOT held here).
+    s_quit = true;
+    uint32_t t0 = millis();
+    while (!s_taskDone && millis() - t0 < 3000) delay(5);
+    if (!s_taskDone) {
+      // Still busy (e.g. stuck connecting): don't free anything under it.
+      Serial.println(F("[Audio] task did not stop, keeping decoder"));
+      audio_stop();
+      return;
+    }
+    s_audioTask = nullptr;
   }
+  // The audio task is gone: nobody else touches s_audio now.
+  s_audio->stopSong();
+  delete s_audio;                 // frees the 64 KB ring buffer, decoder & I2S
+  s_audio = nullptr;
   s_url = "";
   s_title = "";
 }
