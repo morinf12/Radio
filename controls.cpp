@@ -11,6 +11,11 @@
 //   STOP  short press -> CTRL_STOP  (stop / disconnect), fired on release
 //   STOP  long press  -> CTRL_MODE  (switch Radio <-> Bluetooth), fired once
 //                                    after STOP_LONG_MS while still held
+//   STOP + ROUND  -> CTRL_COMBO  (Bluetooth: disconnect the phone). Press STOP
+//                    first, then ROUND while STOP is still down (before the
+//                    2 s mode switch), and keep both held COMBO_MS. Pressing
+//                    STOP first means no single-button event fires on the way
+//                    in, and nothing fires when the combo is released.
 //
 // LEFT/RIGHT/ROUND fire immediately on press. No auto-repeat.
 
@@ -25,12 +30,17 @@ static const uint8_t STOP_IDX = 3;
 
 static const uint32_t DEBOUNCE_MS  = 50;
 static const uint32_t STOP_LONG_MS = 2000;
+static const uint32_t COMBO_MS     = 3000;
+static const uint8_t  ROUND_IDX    = 2;
 
 static int8_t   s_heldIdx        = -1;
 static uint32_t s_pressStart     = 0;
 static bool     s_longFired      = false;
 static bool     s_ignoreRelease  = false;  // button was held at boot
 static bool     s_stopHeldAtBoot = false;
+static bool     s_combo          = false;  // STOP + ROUND both pressed
+static uint32_t s_comboStart     = 0;
+static bool     s_comboFired     = false;
 
 // Simulated events injected from the web debug page. Tiny FIFO so several
 // rapid clicks are not dropped between poll() calls.
@@ -79,6 +89,34 @@ CtrlEvent controls_poll() {
     bool down = digitalRead(s_pins[s_heldIdx]) == LOW;
 
     if (s_heldIdx == STOP_IDX && !s_ignoreRelease) {
+      bool roundDown = digitalRead(s_pins[ROUND_IDX]) == LOW;
+
+      // STOP + ROUND combo in progress.
+      if (s_combo) {
+        if (down && roundDown) {
+          if (!s_comboFired && millis() - s_comboStart >= COMBO_MS) {
+            s_comboFired = true;
+            return CTRL_COMBO;
+          }
+          return CTRL_NONE;
+        }
+        // One button let go: wait until BOTH are up, then swallow the
+        // release so it doesn't turn into a STOP or ROUND press.
+        if (down || roundDown) return CTRL_NONE;
+        delay(DEBOUNCE_MS);
+        s_combo   = false;
+        s_heldIdx = -1;
+        return CTRL_NONE;
+      }
+
+      // ROUND joined STOP before the 2 s long press fired: start the combo.
+      if (down && roundDown && !s_longFired) {
+        s_combo      = true;
+        s_comboFired = false;
+        s_comboStart = millis();
+        return CTRL_NONE;
+      }
+
       if (down) {
         if (!s_longFired && millis() - s_pressStart >= STOP_LONG_MS) {
           s_longFired = true;

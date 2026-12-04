@@ -109,6 +109,9 @@ par le PCM5102.
 - **Boutons en mode Bluetooth** : GAUCHE = piste précédente, DROITE = piste
   suivante, ROND = lecture / pause, STOP (court) = rappel à l'écran,
   STOP (2 s) = retour au mode radio.
+- **Déconnecter le téléphone** : appuyer sur **STOP**, puis tout de suite sur
+  **ROND** sans lâcher STOP, et maintenir les deux 3 s. La radio reste en mode
+  Bluetooth. Ce geste ne peut pas se déclencher par accident.
 - **Écran** : nom du téléphone, titre et artiste (AVRCP).
 - **Volume** : réglé depuis le téléphone, mémorisé entre les redémarrages.
 

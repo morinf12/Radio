@@ -700,6 +700,7 @@ static void hDebugPress() {
   else if (b == "round") ev = CTRL_PLAY_PAUSE;
   else if (b == "stop")  ev = CTRL_STOP;
   else if (b == "mode")  ev = CTRL_MODE;
+  else if (b == "combo") ev = CTRL_COMBO;
   if (ev != CTRL_NONE) controls_inject(ev);
   s_server.send(200, "application/json", "{\"ok\":true}");
 }

@@ -225,6 +225,16 @@ static void loopBluetooth() {
       display_loop();
       switchModeAfterRelease(MODE_RADIO);
       break;
+    case CTRL_COMBO:
+      // STOP + ROUND held 3 s: deliberate gesture, can't happen by accident.
+      if (bt_isConnected()) {
+        bt_disconnect();
+        display_setStatus("Telephone deconnecte");
+      } else {
+        display_setStatus("Aucun telephone connecte");
+      }
+      s_hintUntil = millis() + 3000;
+      break;
     default: break;
   }
 
